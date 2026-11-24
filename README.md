@@ -2,7 +2,7 @@
 
 Draft the status page update, the executive summary and the support brief for an incident from an export of the incident channel, and check each draft against your house style.
 
-**Status:** first working version (v0.1.0). It works from a file: a Slack export or a plain-text transcript of the channel. It reads the stage, severity and facts from the channel, drafts for customers, executives and support in all four stages, and applies house-style and banned-phrase rules. It does not connect to Slack yet (so `--channel` takes a path, not a channel name), and there is no Slack bot. Wording comes from fixed templates, not a language model.
+**Status:** first working version (v0.1.0). It works from a file (a Slack export or a plain-text transcript) or from a live Slack channel read by name. It reads the stage, severity and facts from the channel, drafts for customers, executives and support in all four stages, and applies house-style and banned-phrase rules. Slack access is read-only; there is no Slack bot. Wording comes from fixed templates, not a language model.
 
 It only ever prints drafts. There is no code path that posts anywhere; a person reviews, edits and sends every message.
 
@@ -128,7 +128,7 @@ Without those lines the tool falls back to keyword rules:
 incident-comms-drafter draft --channel PATH [--audience customers|executives|support|all]
                              [--stage auto|investigating|identified|monitoring|resolved]
                              [--style FILE] [--severity SEV] [--title TEXT] [--as-of TIME]
-                             [--format text|json] [--strict]
+                             [--since-hours N] [--format text|json] [--strict]
 ```
 
 - `--channel` is a Slack export (a JSON file of messages, or an export directory with `users.json`) or a text transcript with one `YYYY-MM-DD HH:MM name: message` line per message. Lines without a timestamp continue the previous message.
@@ -137,6 +137,17 @@ incident-comms-drafter draft --channel PATH [--audience customers|executives|sup
 - `--strict` exits with status 1 if any draft has a house-style violation, so a wrapper can refuse to offer it for posting.
 
 Lines in the review notes that start with `FIX:` are problems a person must resolve before sending.
+
+#### Reading a live Slack channel
+
+Pass `slack:#channel-name` (or `slack:C0123ABCD`) as `--channel`. Create a Slack app with a bot token, give it the scopes `channels:read`, `channels:history` and `users:read` (add `groups:read` and `groups:history` for private channels), invite the bot to the incident channel, and export the token:
+
+```bash
+export SLACK_BOT_TOKEN=xoxb-...
+incident-comms-drafter draft --channel slack:#inc-2041 --since-hours 6 --audience executives
+```
+
+`--since-hours` (default 24) limits how far back it reads. The tool only calls Slack's `conversations.list`, `conversations.history` and `users.list`; it never posts. Thread replies are not read, only top-level channel messages. This path is tested against a fake Slack API and has not yet been run against a real workspace, so report any mismatch.
 
 ### `check`
 
@@ -179,7 +190,7 @@ Customer-facing drafts are also checked against built-in rules whether or not yo
 - [x] Separate drafts for customers, executives and support
 - [x] House style and banned-phrase rules you define, plus a `check` command for hand-written text
 - [x] Drafts only: a person approves and sends every message
-- [ ] Read a live Slack channel by name
+- [x] Read a live Slack channel by name (`--channel slack:#inc-2041`)
 - [ ] Slack bot that offers the draft in the channel
 - [ ] Optional rewording by a language model behind the same house-style checks
 

@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
+from . import slack
 from .channel import InputError, load_channel, parse_time
 from .drafts import AUDIENCES, Draft, build_drafts
 from .facts import STAGES, Facts, extract_facts
@@ -27,7 +28,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     draft = commands.add_parser("draft", help="draft an update for one or all audiences")
     draft.add_argument("--channel", required=True, metavar="PATH",
-                       help="Slack export (JSON file or directory) or a text transcript")
+                       help="Slack export (JSON file or directory), a text transcript, or "
+                            "slack:#channel-name to read a live channel (needs SLACK_BOT_TOKEN)")
+    draft.add_argument("--since-hours", type=float, default=24, metavar="N",
+                       help="live Slack only: how far back to read (default 24)")
     draft.add_argument("--audience", choices=(*AUDIENCES, "all"), default="customers")
     draft.add_argument("--stage", choices=(*STAGES, "auto"), default="auto",
                        help="auto (default) reads the stage from the channel")
@@ -59,7 +63,10 @@ def _render_text(draft: Draft, facts: Facts) -> str:
 
 
 def _draft(args: argparse.Namespace) -> int:
-    messages = load_channel(args.channel)
+    if slack.is_slack_ref(args.channel):
+        messages = slack.load_live_channel(args.channel, args.since_hours)
+    else:
+        messages = load_channel(args.channel)
     if args.as_of:
         cutoff = parse_time(args.as_of)
         messages = [message for message in messages if message.time <= cutoff]
