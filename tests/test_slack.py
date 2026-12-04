@@ -94,3 +94,68 @@ def test_cli_drafts_from_live_channel(monkeypatch, capsys):
     assert "Checkout errors" in out and "DRAFT ONLY" in out
     assert all(method in {"conversations.list", "conversations.history", "users.list"}
                for method, _ in fake.calls)
+
+
+class FakePost:
+    def __init__(self, fail=None):
+        self.calls = []
+        self.fail = fail
+
+    def __call__(self, method, body):
+        self.calls.append((method, body))
+        if self.fail:
+            return {"ok": False, "error": self.fail}
+        return {"ok": True, "ts": f"1773500{len(self.calls):03d}.000100"}
+
+
+def test_offer_text_marks_draft_and_lists_fixes():
+    text = slack.offer_text("customers", "status page update", "identified", "Title", "Body",
+                            ["a note"], ["banned phrase"])
+    assert text.startswith(slack.OFFER_MARKER)
+    assert "Body" in text and "- FIX: banned phrase" in text and "- a note" in text
+
+
+def test_offer_drafts_threads_later_drafts_under_the_first():
+    post = FakePost()
+    stamps = slack.offer_drafts(post, "C0INC2041", ["one", "two", "three"])
+    assert len(stamps) == 3
+    bodies = [b for _, b in post.calls]
+    assert {m for m, _ in post.calls} == {"chat.postMessage"}
+    assert "thread_ts" not in bodies[0]
+    assert bodies[1]["thread_ts"] == bodies[2]["thread_ts"] == stamps[0]
+    assert all(b["channel"] == "C0INC2041" and b["unfurl_links"] is False for b in bodies)
+
+
+def test_offer_drafts_explicit_thread_and_api_error():
+    post = FakePost()
+    slack.offer_drafts(post, "C0INC2041", ["one"], thread_ts="1773496800.000000")
+    assert post.calls[0][1]["thread_ts"] == "1773496800.000000"
+    with pytest.raises(InputError, match="missing_scope"):
+        slack.offer_drafts(FakePost(fail="missing_scope"), "C0INC2041", ["x"])
+
+
+def test_own_offers_are_not_read_back_as_facts():
+    fake = FakeSlack()
+    fake.history.insert(0, {"type": "message", "user": "U2", "ts": "1773497100.000000",
+                            "text": slack.OFFER_MARKER + "\nstatus: this must be ignored"})
+    messages = slack.fetch_messages(fake, "inc-2041", since_hours=2, now=NOW)
+    assert all("must be ignored" not in m.text for m in messages)
+
+
+def test_cli_offer_is_a_dry_run_unless_post(monkeypatch, capsys):
+    fake, post = FakeSlack(), FakePost()
+    monkeypatch.setattr(slack, "http_fetch", lambda token: fake)
+    monkeypatch.setattr(slack, "http_post", lambda token: post)
+    monkeypatch.setenv(slack.TOKEN_ENV, "xoxb-test")
+    args = ["offer", "--channel", "slack:#inc-2041", "--since-hours", "1000000"]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "DRY RUN" in out and slack.OFFER_MARKER in out and post.calls == []
+    assert cli.main(args + ["--audience", "executives", "--post"]) == 0
+    assert len(post.calls) == 1 and post.calls[0][1]["channel"] == "C0INC2041"
+    assert "posted 1 draft" in capsys.readouterr().out
+
+
+def test_cli_offer_rejects_file_channels(capsys):
+    assert cli.main(["offer", "--channel", "examples/inc-2041.json"]) == 2
+    assert "slack:#channel-name" in capsys.readouterr().err

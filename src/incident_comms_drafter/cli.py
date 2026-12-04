@@ -1,4 +1,5 @@
-"""Command-line interface. Drafts are printed; nothing is ever posted."""
+"""Command-line interface. Drafts are printed; they are posted to Slack only by
+`offer --post`, and then only as a clearly marked draft for a person to review."""
 
 from __future__ import annotations
 
@@ -43,6 +44,18 @@ def build_parser() -> argparse.ArgumentParser:
     draft.add_argument("--format", choices=("text", "json"), default="text")
     draft.add_argument("--strict", action="store_true",
                        help="exit with status 1 if any draft has house-style violations")
+
+    offer = commands.add_parser(
+        "offer", help="offer the drafts in the Slack incident channel for a person to review")
+    offer.add_argument("--channel", required=True, metavar="slack:#NAME",
+                       help="live Slack channel to read and offer the drafts in")
+    offer.add_argument("--since-hours", type=float, default=24, metavar="N")
+    offer.add_argument("--audience", choices=(*AUDIENCES, "all"), default="all")
+    offer.add_argument("--stage", choices=(*STAGES, "auto"), default="auto")
+    offer.add_argument("--style", metavar="FILE", help="house style rules (TOML)")
+    offer.add_argument("--thread", metavar="TS", help="post into the thread of this message timestamp")
+    offer.add_argument("--post", action="store_true",
+                       help="actually post (needs chat:write); without it the messages are only printed")
 
     check = commands.add_parser("check", help="check any text file against the house style")
     check.add_argument("file", help="text to check, or - for stdin")
@@ -92,6 +105,30 @@ def _draft(args: argparse.Namespace) -> int:
     return 1 if args.strict and any(draft.violations for draft in drafts) else 0
 
 
+def _offer(args: argparse.Namespace) -> int:
+    if not slack.is_slack_ref(args.channel):
+        raise InputError("offer needs a live channel: --channel slack:#channel-name")
+    fetch = slack.http_fetch(slack._token())
+    messages = slack.fetch_messages(fetch, slack.parse_ref(args.channel), args.since_hours)
+    if not messages:
+        print("incident-comms-drafter: no messages found in the channel", file=sys.stderr)
+        return 1
+    facts = extract_facts(messages)
+    audiences = AUDIENCES if args.audience == "all" else (args.audience,)
+    drafts = build_drafts(facts, load_style(args.style), audiences,
+                          None if args.stage == "auto" else args.stage)
+    texts = [slack.offer_text(d.audience, d.kind, d.stage, d.title, d.body, d.notes, d.violations)
+             for d in drafts]
+    if not args.post:
+        print("\n\n".join(texts))
+        print("\nDRY RUN - nothing was posted. Add --post to offer these in the channel.")
+        return 0
+    channel_id = slack.resolve_channel(fetch, slack.parse_ref(args.channel))
+    stamps = slack.offer_drafts(slack.http_post(slack._token()), channel_id, texts, args.thread)
+    print(f"posted {len(stamps)} draft message(s) to {args.channel}; nothing was sent to customers")
+    return 0
+
+
 def _check(args: argparse.Namespace) -> int:
     text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text("utf-8")
     _, notes, violations = apply_style(text, load_style(args.style), args.audience)
@@ -107,7 +144,7 @@ def _check(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return _draft(args) if args.command == "draft" else _check(args)
+        return {"draft": _draft, "offer": _offer, "check": _check}[args.command](args)
     except (InputError, StyleError, OSError) as exc:
         print(f"incident-comms-drafter: error: {exc}", file=sys.stderr)
         return 2

@@ -2,9 +2,9 @@
 
 Draft the status page update, the executive summary and the support brief for an incident from an export of the incident channel, and check each draft against your house style.
 
-**Status:** first working version (v0.1.0). It works from a file (a Slack export or a plain-text transcript) or from a live Slack channel read by name. It reads the stage, severity and facts from the channel, drafts for customers, executives and support in all four stages, and applies house-style and banned-phrase rules. Slack access is read-only; there is no Slack bot. Wording comes from fixed templates, not a language model.
+**Status:** first working version (v0.1.0). It works from a file (a Slack export or a plain-text transcript) or from a live Slack channel read by name. It reads the stage, severity and facts from the channel, drafts for customers, executives and support in all four stages, and applies house-style and banned-phrase rules. Slack access is read-only except for the opt-in `offer --post` command, which posts clearly marked drafts into the incident channel. Wording comes from fixed templates, not a language model.
 
-It only ever prints drafts. There is no code path that posts anywhere; a person reviews, edits and sends every message.
+It only produces drafts. The one thing it can post is the draft itself, into your incident channel, and only when you run `offer --post`; nothing is ever sent to customers, a status page or anyone else. A person reviews, edits and sends every message.
 
 ## Why
 
@@ -147,7 +147,35 @@ export SLACK_BOT_TOKEN=xoxb-...
 incident-comms-drafter draft --channel slack:#inc-2041 --since-hours 6 --audience executives
 ```
 
-`--since-hours` (default 24) limits how far back it reads. The tool only calls Slack's `conversations.list`, `conversations.history` and `users.list`; it never posts. Thread replies are not read, only top-level channel messages. This path is tested against a fake Slack API and has not yet been run against a real workspace, so report any mismatch.
+`--since-hours` (default 24) limits how far back it reads. `draft` only calls Slack's `conversations.list`, `conversations.history` and `users.list`; it never posts. Thread replies are not read, only top-level channel messages. This path is tested against a fake Slack API and has not yet been run against a real workspace, so report any mismatch.
+
+### `offer`
+
+Reads a live channel like `draft`, then offers the drafts in that channel so the people running the incident can copy and edit them. It is a command you run (for example from a chat-ops hook or a cron job), not a long-running bot, and it does not listen for Slack events.
+
+```bash
+incident-comms-drafter offer --channel slack:#inc-2041 --style examples/house-style.toml           # dry run: prints
+incident-comms-drafter offer --channel slack:#inc-2041 --style examples/house-style.toml --post    # posts
+```
+
+- Without `--post` it only prints what it would post and says `DRY RUN`.
+- With `--post` it calls `chat.postMessage` once per audience (`--audience`, default `all`). The first draft is a channel message; the others go into its thread, or all go into `--thread TS`. This needs the extra bot scope `chat:write`, and the bot must be in the channel.
+- Every message starts with `[incident-comms-drafter] DRAFT - not sent`, followed by the draft and its review notes (including `FIX:` lines). The tool skips these marked messages when it reads the channel, so its own drafts are never read back as facts.
+- A post is never retried, so a network timeout cannot create duplicates; run the command again if it reports a failure. Running it twice posts twice.
+- Tested against a fake Slack API only; it has not been run against a real workspace.
+
+Example of one posted message:
+
+```text
+[incident-comms-drafter] DRAFT - not sent
+*customers: status page update* (stage: identified). Copy, edit and send it yourself; the tool never sends it.
+
+*Identified - Checkout errors*
+
+We have identified the cause of the issue affecting Checkout and are working on a fix. ...
+
+The Example Shop team
+```
 
 ### `check`
 
@@ -191,7 +219,7 @@ Customer-facing drafts are also checked against built-in rules whether or not yo
 - [x] House style and banned-phrase rules you define, plus a `check` command for hand-written text
 - [x] Drafts only: a person approves and sends every message
 - [x] Read a live Slack channel by name (`--channel slack:#inc-2041`)
-- [ ] Slack bot that offers the draft in the channel
+- [x] Offer the drafts in the Slack channel for review (`offer --post`; a command, not an always-on bot)
 - [ ] Optional rewording by a language model behind the same house-style checks
 
 ## Limitations
