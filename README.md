@@ -2,7 +2,7 @@
 
 Draft the status page update, the executive summary and the support brief for an incident from an export of the incident channel, and check each draft against your house style.
 
-**Status:** first working version (v0.1.0). It works from a file (a Slack export or a plain-text transcript) or from a live Slack channel read by name. It reads the stage, severity and facts from the channel, drafts for customers, executives and support in all four stages, and applies house-style and banned-phrase rules. Slack access is read-only except for the opt-in `offer --post` command, which posts clearly marked drafts into the incident channel. Wording comes from fixed templates, not a language model.
+**Status:** first working version (v0.1.0). It works from a file (a Slack export or a plain-text transcript) or from a live Slack channel read by name. It reads the stage, severity and facts from the channel, drafts for customers, executives and support in all four stages, and applies house-style and banned-phrase rules. Slack access is read-only except for the opt-in `offer --post` command, which posts clearly marked drafts into the incident channel. Wording comes from fixed templates; optionally a language model of your choice can reword the customer and executive drafts, and its output is used only if it passes the same checks.
 
 It only produces drafts. The one thing it can post is the draft itself, into your incident channel, and only when you run `offer --post`; nothing is ever sent to customers, a status page or anyone else. A person reviews, edits and sends every message.
 
@@ -129,6 +129,7 @@ incident-comms-drafter draft --channel PATH [--audience customers|executives|sup
                              [--stage auto|investigating|identified|monitoring|resolved]
                              [--style FILE] [--severity SEV] [--title TEXT] [--as-of TIME]
                              [--since-hours N] [--format text|json] [--strict]
+                             [--reword-cmd CMD | --reword-url URL --reword-model NAME]
 ```
 
 - `--channel` is a Slack export (a JSON file of messages, or an export directory with `users.json`) or a text transcript with one `YYYY-MM-DD HH:MM name: message` line per message. Lines without a timestamp continue the previous message.
@@ -137,6 +138,29 @@ incident-comms-drafter draft --channel PATH [--audience customers|executives|sup
 - `--strict` exits with status 1 if any draft has a house-style violation, so a wrapper can refuse to offer it for posting.
 
 Lines in the review notes that start with `FIX:` are problems a person must resolve before sending.
+
+#### Optional rewording by a language model
+
+The template wording is plain. If you want it to read more naturally, point `draft` at a model. Nothing is bundled or called by default, and no vendor is required. Pick one:
+
+```bash
+# any command that reads the prompt on stdin and prints the reworded text
+incident-comms-drafter draft --channel examples/inc-2041.json --style examples/house-style.toml \
+  --reword-cmd "python examples/reword_stub.py"
+
+# any OpenAI-compatible endpoint (hosted, or local such as Ollama); key from REWORD_API_KEY
+incident-comms-drafter draft --channel slack:#inc-2041 --reword-url http://localhost:11434/v1 --reword-model llama3
+```
+
+`examples/reword_stub.py` is a stand-in that just swaps one phrase, so you can see the flow without a model. The review notes then say `body reworded by a language model; read it against the facts before sending`.
+
+The model's answer replaces the template text only if all of these hold; otherwise the template draft is kept and a `rewording not used: <reason>` note is added:
+
+- every number and time in the original is still there, and none were added;
+- the sign-off from the style file is still there;
+- it introduces no house-style violation (banned phrases, internal terms, promised times, blame, names) that the template draft did not already have, and automatic replacements are applied to it.
+
+Only the customer and executive drafts are reworded; the support brief is a fixed checklist and stays as written. These checks catch changed figures and style breaks, not a sentence that is subtly wrong, so a person still reads every draft. The command path is run without a shell; the HTTP path was tested against a fake endpoint only, not a real provider.
 
 #### Reading a live Slack channel
 
@@ -220,11 +244,11 @@ Customer-facing drafts are also checked against built-in rules whether or not yo
 - [x] Drafts only: a person approves and sends every message
 - [x] Read a live Slack channel by name (`--channel slack:#inc-2041`)
 - [x] Offer the drafts in the Slack channel for review (`offer --post`; a command, not an always-on bot)
-- [ ] Optional rewording by a language model behind the same house-style checks
+- [x] Optional rewording by a language model behind the same house-style checks (`--reword-cmd` or `--reword-url`)
 
 ## Limitations
 
-- Templates are fixed English sentences. The drafts are correct and plain rather than polished; expect to edit them.
+- Templates are fixed English sentences. The drafts are correct and plain rather than polished; expect to edit them, or use the optional rewording above.
 - Stage, severity and impact inference is keyword matching and can be wrong, especially in a noisy channel. Structured `key: value` lines are far more reliable, and `--stage` overrides the guess.
 - The incident start time is the time of the first message in the export, which is usually a few minutes after the real start. The resolved draft says so in its review notes.
 - Free text from the channel (`customer impact:`, `workaround:`) goes into the customer draft as written. The style checks catch listed terms and common mistakes, not everything that should stay internal.

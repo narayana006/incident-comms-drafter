@@ -14,6 +14,7 @@ from . import slack
 from .channel import InputError, load_channel, parse_time
 from .drafts import AUDIENCES, Draft, build_drafts
 from .facts import STAGES, Facts, extract_facts
+from .reword import RewordError, reword_draft, rewriter_from_env
 from .style import StyleError, apply_style, load_style
 
 FOOTER = "DRAFT ONLY - nothing has been sent. A person must review, edit and post this."
@@ -41,6 +42,14 @@ def build_parser() -> argparse.ArgumentParser:
     draft.add_argument("--style", metavar="FILE", help="house style rules (TOML)")
     draft.add_argument("--as-of", metavar="TIME",
                        help="ignore messages after this time (ISO 8601), to redraft an earlier update")
+    draft.add_argument("--reword-cmd", metavar="CMD",
+                       help="reword customer and executive drafts with this command (prompt on "
+                            "stdin, reworded text on stdout); template wording is kept if the "
+                            "result fails the checks")
+    draft.add_argument("--reword-url", metavar="URL",
+                       help="reword with an OpenAI-compatible endpoint, e.g. http://localhost:11434/v1 "
+                            "(key from REWORD_API_KEY)")
+    draft.add_argument("--reword-model", metavar="NAME", help="model name for --reword-url")
     draft.add_argument("--format", choices=("text", "json"), default="text")
     draft.add_argument("--strict", action="store_true",
                        help="exit with status 1 if any draft has house-style violations")
@@ -94,6 +103,9 @@ def _draft(args: argparse.Namespace) -> int:
         facts.title = args.title
     audiences = AUDIENCES if args.audience == "all" else (args.audience,)
     drafts = build_drafts(facts, style, audiences, None if args.stage == "auto" else args.stage)
+    rewriter = rewriter_from_env(args.reword_cmd, args.reword_url, args.reword_model)
+    if rewriter:
+        drafts = [reword_draft(d, style, rewriter, tuple(facts.people)) for d in drafts]
 
     if args.format == "json":
         payload = {"facts": {key: (value.isoformat() if hasattr(value, "isoformat") else value)
@@ -145,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return {"draft": _draft, "offer": _offer, "check": _check}[args.command](args)
-    except (InputError, StyleError, OSError) as exc:
+    except (InputError, StyleError, RewordError, OSError) as exc:
         print(f"incident-comms-drafter: error: {exc}", file=sys.stderr)
         return 2
 
